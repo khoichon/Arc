@@ -26,7 +26,7 @@ public class AssetManager implements Disposable{
 
     final ObjectMap<Class, ObjectMap<String, AssetLoader>> loaders = new ObjectMap<>();
     final Seq<AssetDescriptor> loadQueue = new Seq<>();
-    final ExecutorService executor;
+    final TeavmSimpleExecutor executor;
 
     final Seq<AssetLoadingTask> tasks = new Seq<>();
     final FileHandleResolver resolver;

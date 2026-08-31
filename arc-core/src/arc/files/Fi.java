@@ -29,6 +29,17 @@ public class Fi implements Comparable<Fi>{
     protected File file;
     protected FileType type;
 
+    /**
+     * Factory hook used by child()/sibling()/parent() instead of calling
+     * `new Fi(...)` directly, so subclasses (e.g. a web backend's IndexedDB-
+     * backed Fi) can make navigation return instances of their own type
+     * instead of silently reverting to plain java.io.File-backed Fi.
+     * Default behavior is unchanged from before this patch.
+     */
+    protected Fi instance(File file, FileType type){
+        return new Fi(file, type);
+    }
+
     protected Fi(){
     }
 
@@ -719,8 +730,8 @@ public class Fi implements Comparable<Fi>{
 
     /** Returns a handle to the child with the specified name. */
     public Fi child(String name){
-        if(file.getPath().length() == 0) return new Fi(new File(name), type);
-        return new Fi(new File(file, name), type);
+        if(file.getPath().length() == 0) return instance(new File(name), type);
+        return instance(new File(file, name), type);
     }
 
     /**
@@ -729,7 +740,7 @@ public class Fi implements Comparable<Fi>{
      */
     public Fi sibling(String name){
         if(file.getPath().length() == 0) throw new ArcRuntimeException("Cannot get the sibling of the root.");
-        return new Fi(new File(file.getParent(), name), type);
+        return instance(new File(file.getParent(), name), type);
     }
 
     public Fi parent(){
@@ -777,7 +788,7 @@ public class Fi implements Comparable<Fi>{
                 }
             }
         }
-        return new Fi(parent, type);
+        return instance(parent, type);
     }
 
     /** @throws ArcRuntimeException if this file handle is a {@link FileType#classpath} or {@link FileType#internal} file. */

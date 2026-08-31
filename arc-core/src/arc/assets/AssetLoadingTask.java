@@ -17,20 +17,20 @@ import java.util.concurrent.*;
 class AssetLoadingTask implements Callable<Void>{
     final AssetDescriptor assetDesc;
     final AssetLoader loader;
-    final ExecutorService executor;
+    final TeavmSimpleExecutor executor;
     final long startTime;
     AssetManager manager;
     volatile boolean asyncDone = false;
     volatile boolean dependenciesLoaded = false;
     volatile Seq<AssetDescriptor> dependencies;
-    volatile Future<Void> depsFuture = null;
-    volatile Future<Void> loadFuture = null;
+    volatile TeavmFuture<Void> depsFuture = null;
+    volatile TeavmFuture<Void> loadFuture = null;
     volatile Object asset = null;
 
     int ticks = 0;
     volatile boolean cancel = false;
 
-    public AssetLoadingTask(AssetManager manager, AssetDescriptor assetDesc, AssetLoader loader, ExecutorService threadPool){
+    public AssetLoadingTask(AssetManager manager, AssetDescriptor assetDesc, AssetLoader loader, TeavmSimpleExecutor threadPool){
         this.manager = manager;
         this.assetDesc = assetDesc;
         this.loader = loader;

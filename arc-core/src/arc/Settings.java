@@ -29,7 +29,7 @@ public class Settings{
     protected boolean loaded = false;
     protected boolean writeCompressed = false;
     private long lastBackupTime;
-    protected ExecutorService executor = Threads.executor("Settings Backup", 1);
+    protected TeavmSimpleExecutor executor = Threads.executor("Settings Backup", 1);
 
     //IO utility objects
     protected ByteArrayOutputStream byteStream = new ByteArrayOutputStream(32);
