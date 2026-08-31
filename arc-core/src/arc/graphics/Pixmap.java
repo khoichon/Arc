@@ -820,16 +820,14 @@ public class Pixmap implements Disposable{
     }
 
     static void copyMem(ByteBuffer src, int srcOffset, ByteBuffer dst, int dstOffset, int len){
-        //Java 16 supports direct byte buffer transfer without modifying state. Older versions (+Android/iOS) don't, and likely never will
-        if(supportsBufferCopy){
-            Java16Buffers.copy(src, srcOffset, dst, dstOffset, len);
-        }else{
-            if(!OS.isIos && !UnsafeBuffers.failed){
-                UnsafeBuffers.copy(src, srcOffset, dst, dstOffset, len);
-            }else{
-                Buffers.copyJni(src, srcOffset, dst, dstOffset, len);
-            }
-        }
+        // Web backend: no Java16Buffers class exists here (nothing to bind it
+        // to -- there's no real "direct buffer transfer" native call on the
+        // web either way), and UnsafeBuffers.failed is unconditionally true
+        // (see UnsafeBuffers.java's web replacement), so this always takes
+        // the Buffers.copyJni(Buffer,...) path, which is a real pure-java.nio
+        // implementation (see Buffers.java's web replacement) rather than
+        // dead code -- unlike loadJni/createJni below, this one IS reachable.
+        Buffers.copyJni(src, srcOffset, dst, dstOffset, len);
     }
 
     /*JNI
@@ -848,55 +846,26 @@ public class Pixmap implements Disposable{
 
     */
 
-    /** Loads a pixmap from bytes and returns [address, width, height] in nativeData. */
-    static native ByteBuffer loadJni(long[] nativeData, byte[] buffer, int offset, int len); /*MANUAL
-        const unsigned char* p_buffer = (const unsigned char*)env->GetPrimitiveArrayCritical(buffer, 0);
+    /** Loads a pixmap from bytes and returns [address, width, height] in nativeData. Never called on the web
+     * backend -- see class doc; ArcNativesLoader.loaded is always false here, so load() always takes the
+     * pure-Java PngReader path instead. Kept as a real (non-native) method purely so this class compiles under
+     * TeaVM, which can't link an unresolved native method even if it's provably unreachable. */
+    static ByteBuffer loadJni(long[] nativeData, byte[] buffer, int offset, int len) {
+        throw new UnsupportedOperationException("Native Pixmap decoding is not available on the web backend.");
+    }
 
-        int32_t width, height, format;
+    /** Creates a new pixmap and returns [address, width, height] in nativeData. Never called on the web backend
+     * -- see loadJni's comment above; the same reasoning applies. */
+    static ByteBuffer createJni(long[] nativeData, int width, int height) {
+        throw new UnsupportedOperationException("Native Pixmap allocation is not available on the web backend.");
+    }
 
-        //always use STBI_rgb_alpha (4) as the format, since that's the only thing pixmaps support
-        //RGB images are generally uncommon and the memory savings don't really matter; formats have to be converted to RGBA for drawing anyway
-        const unsigned char* pixels = stbi_load_from_memory(p_buffer + offset, len, &width, &height, &format, STBI_rgb_alpha);
+    static void free(long buffer) {
+        throw new UnsupportedOperationException("Native Pixmap free is not available on the web backend.");
+    }
 
-        env->ReleasePrimitiveArrayCritical(buffer, (char*)p_buffer, 0);
-
-        if(pixels == NULL) return NULL;
-
-        jobject pixel_buffer = env->NewDirectByteBuffer((void*)pixels, width * height * 4);
-        jlong* p_native_data = (jlong*)env->GetPrimitiveArrayCritical(nativeData, 0);
-        p_native_data[0] = (jlong)pixels;
-        p_native_data[1] = width;
-        p_native_data[2] = height;
-        env->ReleasePrimitiveArrayCritical(nativeData, p_native_data, 0);
-
-        return pixel_buffer;
-     */
-
-    /** Creates a new pixmap and returns [address, width, height] in nativeData. */
-    static native ByteBuffer createJni(long[] nativeData, int width, int height); /*MANUAL
-        const unsigned char* pixels = (unsigned char*)malloc(width * height * 4);
-
-        if(!pixels) return 0;
-
-        //fill pixel array with 0s
-        //TODO use calloc insted?
-        memset((void*)pixels, 0, width * height * 4);
-
-        jobject pixel_buffer = env->NewDirectByteBuffer((void*)pixels, width * height * 4);
-        jlong* p_native_data = (jlong*)env->GetPrimitiveArrayCritical(nativeData, 0);
-        p_native_data[0] = (jlong)pixels;
-        p_native_data[1] = width;
-        p_native_data[2] = height;
-        env->ReleasePrimitiveArrayCritical(nativeData, p_native_data, 0);
-
-        return pixel_buffer;
-     */
-
-    static native void free(long buffer); /*
-        free((void*)buffer);
-     */
-
-    static native String getFailureReason(); /*
-        return env->NewStringUTF(stbi_failure_reason());
-     */
+    static String getFailureReason() {
+        return "native Pixmap decoding is not available on the web backend";
+    }
 }
+

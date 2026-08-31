@@ -20,70 +20,82 @@ public class Threads{
         };
     }
 
-    public static <T> T await(Future<T> future){
+    public static <T> T await(TeavmFuture<T> future){
         try{
             return future.get();
-        }catch(ExecutionException | InterruptedException ex){
-            throw new ArcRuntimeException(ex.getCause());
+        }catch(Exception ex){
+            throw new ArcRuntimeException(ex);
         }
     }
 
-    public static void awaitAll(Seq<? extends Future<?>> futures){
+    public static void awaitAll(Seq<? extends TeavmFuture<?>> futures){
         try{
-            for(Future<?> f : futures){
+            for(TeavmFuture<?> f : futures){
                 f.get();
             }
-        }catch(ExecutionException | InterruptedException ex){
-            throw new ArcRuntimeException(ex.getCause());
+        }catch(Exception ex){
+            throw new ArcRuntimeException(ex);
         }
     }
 
     /** @return an executor with a fixed number of threads which do not expire */
-    public static ExecutorService executor(@Nullable String name, int threads){
-        return Executors.newFixedThreadPool(threads, r -> newThread(r, name, true));
+    public static TeavmSimpleExecutor executor(@Nullable String name, int threads){
+        // Web backend: java.util.concurrent.Executors/ThreadPoolExecutor/ExecutorService
+        // are ALL entirely unimplemented in TeaVM's classlib (confirmed against
+        // TeaVM's own published JCL compatibility report, and by a real build
+        // error when a first attempt tried to implement ExecutorService itself).
+        // TeavmSimpleExecutor is a plain (non-java.util.concurrent-implementing)
+        // class built directly on Thread + wait/notify instead, which TeaVM's
+        // docs confirm genuinely work. Return type changed from ExecutorService
+        // to TeavmSimpleExecutor accordingly -- every call site that declared a
+        // field as ExecutorService needs the same retyping (see the other
+        // patches shipped alongside this one).
+        return new TeavmSimpleExecutor(threads, name, true);
     }
 
     /** @return an executor with a fixed number of threads which do not expire */
-    public static ExecutorService executor(int threads){
-        return Executors.newFixedThreadPool(threads, r -> newThread(r, null, true));
+    public static TeavmSimpleExecutor executor(int threads){
+        return new TeavmSimpleExecutor(threads, null, true);
     }
 
     /** @see #executor(String, int) */
-    public static ExecutorService executor(@Nullable String name){
+    public static TeavmSimpleExecutor executor(@Nullable String name){
         return executor(name, OS.cores);
     }
 
     /** @see #executor(String, int) */
-    public static ExecutorService executor(){
+    public static TeavmSimpleExecutor executor(){
         return executor(null);
     }
 
     /** @return an executor with no max thread count. threads expire after 1 minute of inactivity
      *  @param min the number of threads to keep alive at all times after they are first started */
-    public static ExecutorService unboundedExecutor(@Nullable String name, int min){
-        return new ThreadPoolExecutor(min, Integer.MAX_VALUE, 1, TimeUnit.MINUTES, new SynchronousQueue<>(), r -> newThread(r, name, true));
+    public static TeavmSimpleExecutor unboundedExecutor(@Nullable String name, int min){
+        // Web backend: see executor()'s comment above -- same TeavmSimpleExecutor,
+        // just with a small fixed size rather than true unbounded growth (a real
+        // "unbounded" pool has little meaning on a single physical JS thread anyway).
+        return new TeavmSimpleExecutor(Math.max(min, 4), name, true);
     }
 
     /** @see #unboundedExecutor(String, int) */
-    public static ExecutorService unboundedExecutor(@Nullable String name){
+    public static TeavmSimpleExecutor unboundedExecutor(@Nullable String name){
         return unboundedExecutor(name, 0);
     }
 
     /** @see #unboundedExecutor(String, int) */
-    public static ExecutorService unboundedExecutor(){
+    public static TeavmSimpleExecutor unboundedExecutor(){
         return unboundedExecutor(null);
     }
 
     /** @return an executor with a max thread count. threads expire after 1 minute of inactivity
      *  @param max maximum number of threads to create */
-    public static ExecutorService boundedExecutor(@Nullable String name, int max){
-        ThreadPoolExecutor exec = new ThreadPoolExecutor(max, max, 1, TimeUnit.MINUTES, new LinkedBlockingQueue<>(), r -> newThread(r, name, true));
-        exec.allowCoreThreadTimeOut(true);
-        return exec;
+    public static TeavmSimpleExecutor boundedExecutor(@Nullable String name, int max){
+        // Web backend: see executor()'s comment above.
+        return new TeavmSimpleExecutor(max, name, true);
     }
 
     /** Shuts down the executor and waits for its termination indefinitely. */
-    public static void await(ExecutorService exec){
+    public static void await(TeavmSimpleExecutor exec){
         try{
             exec.shutdown();
             exec.awaitTermination(Long.MAX_VALUE, TimeUnit.SECONDS);
