@@ -146,13 +146,9 @@ public final class Streams{
 
     /** @return sha256 hash of provided byte array */
     public static byte[] sha256(byte[] bytes){
-        try{
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            digest.update(bytes);
-            return digest.digest();
-        }catch(NoSuchAlgorithmException e){
-            throw new ArcRuntimeException(e);
-        }
+        // TeaVM: classlib has no java.security.MessageDigest; see
+        // Strings.sha256 for the pure-Java implementation.
+        return Strings.sha256(bytes);
     }
 
     /** A ByteArrayOutputStream which avoids copying of the byte array if possible. */

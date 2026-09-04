@@ -202,15 +202,11 @@ public class Fi implements Comparable<Fi>{
 
     /** @return the sha256 hash of this file. */
     public byte[] sha256(){
+        // TeaVM: classlib has no java.security.MessageDigest/DigestInputStream;
+        // the pure-Java digest in Strings produces the same bytes.
         try{
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            try(InputStream fis = read(); DigestInputStream dis = new DigestInputStream(fis, digest)){
-                byte[] buffer = new byte[8192];
-                while(dis.read(buffer) != -1) ;
-            }
-
-            return digest.digest();
-        }catch(IOException | NoSuchAlgorithmException e){
+            return Strings.sha256(readBytes());
+        }catch(Exception e){
             throw new ArcRuntimeException(e);
         }
     }
@@ -374,7 +370,9 @@ public class Fi implements Comparable<Fi>{
      * @throws ArcRuntimeException if this file handle represents a directory, doesn't exist, or could not be read, or memory mapping fails, or is a {@link FileType#classpath} file.
      */
     public ByteBuffer map(){
-        return map(MapMode.READ_ONLY);
+        // TeaVM: FileChannel.MapMode's fields are absent from the classlib;
+        // the mode is ignored by map(FileChannel.MapMode) anyway (see below).
+        return map(null);
     }
 
     /**
@@ -382,19 +380,11 @@ public class Fi implements Comparable<Fi>{
      * @throws ArcRuntimeException if this file handle represents a directory, doesn't exist, or could not be read, or memory mapping fails, or is a {@link FileType#classpath} file.
      */
     public ByteBuffer map(FileChannel.MapMode mode){
-        if(type == FileType.classpath) throw new ArcRuntimeException("Cannot map a classpath file: " + this);
-        RandomAccessFile raf = null;
-        try{
-            raf = new RandomAccessFile(file, mode == MapMode.READ_ONLY ? "r" : "rw");
-            FileChannel fileChannel = raf.getChannel();
-            ByteBuffer map = fileChannel.map(mode, 0, file.length());
-            map.order(ByteOrder.nativeOrder());
-            return map;
-        }catch(Exception ex){
-            throw new ArcRuntimeException("Error memory mapping file: " + this + " (" + type + ")", ex);
-        }finally{
-            Streams.close(raf);
-        }
+        // TeaVM: no memory-mapped files in the browser (and FileChannel.map
+        // itself is unimplemented); a heap buffer with the file's contents
+        // serves every caller -- the only in-tree user is FreeType font
+        // loading, which just reads the bytes.
+        return ByteBuffer.wrap(readBytes());
     }
 
     public Writes writes(boolean append){
@@ -808,7 +798,14 @@ public class Fi implements Comparable<Fi>{
                 if(file().exists()) return true;
                 // Fall through.
             case classpath:
-                return Fi.class.getResource("/" + file.getPath().replace('\\', '/')) != null;
+                // TeaVM: Class.getResource(String)->URL isn't in the classlib
+                // (no java.net.URL surface for it); probing the stream is the
+                // portable form and has the same existence semantics.
+                try(java.io.InputStream stream = Fi.class.getResourceAsStream("/" + file.getPath().replace('\\', '/'))){
+                    return stream != null;
+                }catch(java.io.IOException e){
+                    return false;
+                }
         }
         return file().exists();
     }

@@ -8,9 +8,16 @@ import java.io.*;
 public class OS{
     public static final int cores = Runtime.getRuntime().availableProcessors();
     /** User's account name. */
-    public static final String username = prop("user.name");
+    // TeaVM/browser: there is no user.name property, and a null here crashes
+    // TeaVM's String.replace at call sites like LoadRenderer's asset-text
+    // scrubber (its conversion reads $nativeString off the null target).
+    // Default to a NUL sentinel that never matches any real string instead of
+    // "" -- an empty target would make replace() splice between every char.
+    public static final String username = prop("user.name") == null ? "\u0000" : prop("user.name");
     /** User's home directory. */
-    public static final String userHome = prop("user.home");
+    // Same TeaVM consideration; "/home" is as good a fallback as any on a
+    // browser, where real paths only exist inside the IdbVfs namespace.
+    public static final String userHome = prop("user.home") == null ? "/home" : prop("user.home");
     /** Name of the OS being used. */
     public static final String osName = prop("os.name");
     /** Version of the OS being used; format varies based on OS. */

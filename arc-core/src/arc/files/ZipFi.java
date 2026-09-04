@@ -16,22 +16,47 @@ public class ZipFi extends Fi{
 
     private Seq<ZipFi> allFiles, allDirectories;
 
-    private final @Nullable ZipEntry entry;
-    private final ZipFile zip;
+    // PATCHED (TeaVM backend): java.util.zip.ZipFile requires random-access
+    // file IO, which TeaVM's virtual java.io File API cannot provide -- the
+    // archive's bytes live in the backend's in-memory/IndexedDB VFS anyway.
+    // The zip is instead parsed once, eagerly, with ZipInputStream into a
+    // name -> bytes map shared by every node of the tree; directory entries
+    // are implicit (synthesized from path prefixes, as upstream does).
+    // Everything else mirrors the upstream implementation.
+    private final ZipData data;
+    private final @Nullable String entryName;
+
+    /** Shared parsed contents of one archive; the root owns it. */
+    private static class ZipData{
+        final ObjectMap<String, byte[]> files = new ObjectMap<>();
+        final Seq<String> names = new Seq<>();
+    }
 
     public ZipFi(Fi zipFileLoc){
         super(new File(""), FileType.absolute);
-        entry = null;
+        entryName = null;
+        data = new ZipData();
 
         try{
-            zip = new ZipFile(zipFileLoc.file());
             path = "";
 
-            Seq<ZipEntry> entries = (Seq<ZipEntry>)Seq.with(Collections.list(zip.entries()));
-            ObjectMap<String, ZipEntry> byName = new ObjectMap<>();
-            entries.each(e -> byName.put(e.getName(), e));
+            try(ZipInputStream zin = new ZipInputStream(new ByteArrayInputStream(zipFileLoc.readBytes()))){
+                ZipEntry ze;
+                byte[] buf = new byte[8192];
+                while((ze = zin.getNextEntry()) != null){
+                    String name = ze.getName().replace('\\', '/');
+                    if(name.isEmpty() || name.endsWith("/")) continue; // directory entry
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    int n;
+                    while((n = zin.read(buf)) > 0) out.write(buf, 0, n);
+                    zin.closeEntry();
+                    data.files.put(name, out.toByteArray());
+                    data.names.add(name);
+                }
+            }
+            ObjectSet<String> fileNames = ObjectSet.with(data.names.toArray(String.class));
 
-            Seq<String> names = entries.map(z -> z.getName().replace('\\', '/'));
+            Seq<String> names = data.names;
             ObjectSet<String> paths = new ObjectSet<>();
 
             for(String path : names){
@@ -52,9 +77,7 @@ public class ZipFi extends Fi{
             allDirectories = new Seq<>();
 
             for(String s : paths){
-                ZipEntry entry = byName.get(s);
-
-                ZipFi file =  entry != null ? new ZipFi(entry, zip, allFiles, allDirectories) : new ZipFi(s, zip, allFiles, allDirectories);
+                ZipFi file = new ZipFi(s, fileNames.contains(s), data, allFiles, allDirectories);
                 allFiles.add(file);
 
                 if(file.isDirectory()){
@@ -79,33 +102,19 @@ public class ZipFi extends Fi{
         return sum;
     }
 
-    private ZipFi(ZipEntry entry, ZipFile file, Seq<ZipFi> allFiles, Seq<ZipFi> allDirectories){
-        super(new File(entry.getName()), FileType.absolute);
+    private ZipFi(String name, boolean isFile, ZipData data, Seq<ZipFi> allFiles, Seq<ZipFi> allDirectories){
+        super(new File(name), FileType.absolute);
         this.allDirectories = allDirectories;
         this.allFiles = allFiles;
-        this.path = entry.getName().replace('\\', '/');
-        this.entry = entry;
-        this.zip = file;
-    }
-
-    private ZipFi(String path, ZipFile file, Seq<ZipFi> allFiles, Seq<ZipFi> allDirectories){
-        super(new File(path), FileType.absolute);
-        this.allDirectories = allDirectories;
-        this.allFiles = allFiles;
-        this.path = path.replace('\\', '/');
-        this.entry = null;
-        this.zip = file;
+        this.path = name.replace('\\', '/');
+        this.entryName = isFile ? path : null;
+        this.data = data;
     }
 
     @Override
     public boolean delete(){
-        try{
-            zip.close();
-            return true;
-        }catch(IOException e){
-            Log.err(e);
-            return false;
-        }
+        // PATCHED (TeaVM backend): nothing to close -- contents are in memory.
+        return true;
     }
 
     @Override
@@ -172,22 +181,22 @@ public class ZipFi extends Fi{
 
     @Override
     public boolean isDirectory(){
-        return entry == null || entry.isDirectory();
+        return entryName == null;
     }
 
     @Override
     public InputStream read(){
-        if(entry == null) throw new RuntimeException("Not permitted.");
-        try{
-            return zip.getInputStream(entry);
-        }catch(IOException e){
-            throw new RuntimeException(e);
-        }
+        if(entryName == null) throw new RuntimeException("Not permitted.");
+        byte[] bytes = data.files.get(path);
+        if(bytes == null) throw new RuntimeException("Entry not found in archive: " + path);
+        return new ByteArrayInputStream(bytes);
     }
 
     @Override
     public long length(){
-        return isDirectory() ? 0 : entry.getSize();
+        if(isDirectory()) return 0;
+        byte[] bytes = data.files.get(path);
+        return bytes == null ? 0 : bytes.length;
     }
 
     @Override

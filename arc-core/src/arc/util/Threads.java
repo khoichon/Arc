@@ -113,8 +113,10 @@ public class Threads{
     }
 
     public static void sleep(long ms, int ns){
+        // TeaVM: Thread.sleep(long, int) doesn't exist in the classlib; the
+        // browser timer granularity is milliseconds anyway.
         try{
-            Thread.sleep(ms, ns);
+            Thread.sleep(ms);
         }catch(InterruptedException e){
             throw new RuntimeException(e);
         }

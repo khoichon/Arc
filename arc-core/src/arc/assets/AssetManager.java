@@ -495,7 +495,10 @@ public class AssetManager implements Disposable{
         while(true){
             boolean done = update();
             if(done || Time.millis() > endTime) return done;
-            Thread.yield();
+            // No Thread.yield(): under TeaVM's coroutines it is a suspension
+            // point that throws when reached from a native JS callback (the
+            // RAF frame loop), and this manager has no loading threads to
+            // yield to anyway -- every loader here runs on the caller's thread.
         }
     }
 
@@ -506,8 +509,9 @@ public class AssetManager implements Disposable{
 
     /** Blocks until all assets are loaded. */
     public void finishLoading(){
-        while(!update())
-            Thread.yield();
+        while(!update()){
+            // no Thread.yield() -- see update(int)
+        }
     }
 
     /**
@@ -525,7 +529,7 @@ public class AssetManager implements Disposable{
     public void finishLoadingAsset(String fileName){
         while(!isLoaded(fileName)){
             update();
-            Thread.yield();
+            // no Thread.yield() -- see update(int)
         }
     }
 

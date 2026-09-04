@@ -74,6 +74,14 @@ public class Music extends AudioSource{
             }catch(Exception failed){}
         }
 
+        //on the web, there is no tmpdir to copy a cache into -- internal music
+        //files are fetched and streamed straight from the web server by the
+        //audio backend (see backend-teavm's Soloud.streamLoadFile)
+        if(Core.app != null && Core.app.getType() == Application.ApplicationType.web && file.type() == FileType.internal){
+            handle = streamLoadFile(file.path());
+            return;
+        }
+
         Exception last = null;
 
         for(Fi result : caches(file.nameWithoutExtension() + "__" + file.length() + "." + file.extension())){

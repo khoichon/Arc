@@ -29,8 +29,11 @@ public class SpriteBatch extends Batch{
     /** Counts up for every draw call. Only ever reset by the user. */
     public static long totalDrawCalls = 0;
 
-    static ForkJoinHolder commonPool;
-    boolean multithreaded = !OS.isIos && !OS.isAndroid;
+    // TeaVM: the multithreaded request-sort path (ForkJoinPool +
+    // RecursiveAction populate tasks) is removed -- one physical thread in
+    // the browser means it could never deliver parallelism, and TeaVM's
+    // classlib has none of those classes. sortRequests() always takes the
+    // standard path.
 
     protected Mesh mesh;
     protected FloatBuffer buffer;
@@ -127,13 +130,6 @@ public class SpriteBatch extends Batch{
             requests[i] = new DrawRequest();
         }
 
-        if(multithreaded){
-            try{
-                commonPool = new ForkJoinHolder();
-            }catch(Throwable t){
-                multithreaded = false;
-            }
-        }
     }
 
     @Override
@@ -500,58 +496,7 @@ public class SpriteBatch extends Batch{
     //region request sorting
 
     protected void sortRequests(){
-        if(multithreaded){
-            sortRequestsThreaded();
-        }else{
-            sortRequestsStandard();
-        }
-    }
-
-    protected void sortRequestsThreaded(){
-        final int numRequests = this.numRequests;
-        final int[] itemZ = requestZ;
-
-        int[] contiguous = this.contiguous;
-        int ci = 0, cl = contiguous.length;
-        int z = itemZ[0];
-        int startI = 0;
-        // Point3: <z, index, length>
-        for(int i = 1; i < numRequests; i++){
-            if(itemZ[i] != z){ // if contiguous section should end
-                contiguous[ci] = z;
-                contiguous[ci + 1] = startI;
-                contiguous[ci + 2] = i - startI;
-                ci += 3;
-                if(ci + 3 > cl){
-                    contiguous = Arrays.copyOf(contiguous, cl <<= 1);
-                }
-                z = itemZ[startI = i];
-            }
-        }
-        contiguous[ci] = z;
-        contiguous[ci + 1] = startI;
-        contiguous[ci + 2] = numRequests - startI;
-        this.contiguous = contiguous;
-
-        final int L = (ci / 3) + 1;
-
-        if(contiguousCopy.length < contiguous.length) this.contiguousCopy = new int[contiguous.length];
-
-        final int[] sorted = CountingSort.countingSortMapMT(contiguous, contiguousCopy, L);
-
-
-        final int[] locs = contiguous;
-        locs[0] = 0;
-        for(int i = 0, ptr = 0; i < L; i++){
-            ptr += sorted[i * 3 + 2];
-            locs[i + 1] = ptr;
-        }
-        if(copy.length < requests.length) copy = new DrawRequest[requests.length];
-        PopulateTask.tasks = sorted;
-        PopulateTask.src = requests;
-        PopulateTask.dest = copy;
-        PopulateTask.locs = locs;
-        commonPool.pool.invoke(new PopulateTask(0, L));
+        sortRequestsStandard();
     }
 
     protected void sortRequestsStandard(){ // Non-threaded implementation for weak devices
@@ -614,163 +559,8 @@ public class SpriteBatch extends Batch{
         private static long[] packedKeys = new long[100];
         private static long[] packedKeysMT = new long[100];
 
-        private static final CountingSort.CountingSortTask[] tasks = new CountingSort.CountingSortTask[processors];
-        private static final CountingSort.CountingSortTask2[] task2s = new CountingSort.CountingSortTask2[processors];
-        private static final Future<?>[] futures = new Future<?>[processors];
-
         static{
             for(int i = 0; i < countses.length; i++) countses[i] = new IntIntMap();
-
-            for(int i = 0; i < processors; i++){
-                tasks[i] = new CountingSort.CountingSortTask();
-                task2s[i] = new CountingSort.CountingSortTask2();
-            }
-        }
-
-        static class CountingSortTask implements Runnable{
-            static int[] arr;
-            int start, end, id;
-
-            public void set(int start, int end, int id){
-                this.start = start;
-                this.end = end;
-                this.id = id;
-            }
-
-            @Override
-            public void run(){
-                final int id = this.id, start = this.start, end = this.end;
-                int[] locs = locses[id];
-                final int[] arr = CountingSort.CountingSortTask.arr;
-                final IntIntMap counts = countses[id];
-                counts.clear();
-                int unique = 0;
-                for(int i = start; i < end; i++){
-                    int loc = counts.putMissing(arr[i * 3], unique);
-                    arr[i * 3] = loc;
-                    if(loc == unique){
-                        if(unique >= locs.length){
-                            locs = Arrays.copyOf(locs, unique * 3 / 2);
-                        }
-                        locs[unique++] = 1;
-                    }else{
-                        locs[loc]++;
-                    }
-                }
-                locses[id] = locs;
-            }
-        }
-
-        static class CountingSortTask2 implements Runnable{
-            static int[] src, dest;
-            int start, end, id;
-
-            public void set(int start, int end, int id){
-                this.start = start;
-                this.end = end;
-                this.id = id;
-            }
-
-            @Override
-            public void run(){
-                final int start = this.start, end = this.end;
-                final int[] locs = locses[id];
-                final int[] src = CountingSort.CountingSortTask2.src, dest = CountingSort.CountingSortTask2.dest;
-                for(int i = end - 1, i3 = i * 3; i >= start; i--, i3 -= 3){
-                    final int destPos = --locs[src[i3]] * 3;
-                    dest[destPos] = src[i3];
-                    dest[destPos + 1] = src[i3 + 1];
-                    dest[destPos + 2] = src[i3 + 2];
-                }
-            }
-        }
-
-        static int[] countingSortMapMT(final int[] arr, final int[] swap, final int end){
-            final IntIntMap[] countses = CountingSort.countses;
-            final int[][] locs = CountingSort.locses;
-            final int threads = Math.min(processors, (end + 4095) / 4096); // 4096 Point3s to process per thread
-            final int thread_size = end / threads + 1;
-            final CountingSort.CountingSortTask[] tasks = CountingSort.tasks;
-            final CountingSort.CountingSortTask2[] task2s = CountingSort.task2s;
-            final Future<?>[] futures = CountingSort.futures;
-            CountingSort.CountingSortTask.arr = CountingSort.CountingSortTask2.src = arr;
-            CountingSort.CountingSortTask2.dest = swap;
-
-            for(int s = 0, thread = 0; thread < threads; thread++, s += thread_size){
-                CountingSort.CountingSortTask task = tasks[thread];
-                final int stop = Math.min(s + thread_size, end);
-                task.set(s, stop, thread);
-                task2s[thread].set(s, stop, thread);
-                futures[thread] = commonPool.pool.submit(task);
-            }
-
-            int unique = 0;
-            for(int i = 0; i < threads; i++){
-                try{
-                    futures[i].get();
-                }catch(ExecutionException | InterruptedException e){
-                    commonPool.pool.execute(tasks[i]);
-                }
-                unique += countses[i].size;
-            }
-
-            final int L = unique;
-            if(entries3.length < L * 3){
-                entries3 = new int[L * 3 * 3 / 2];
-                entries3a = new int[L * 3 * 3 / 2];
-            }
-            if(packedKeysMT.length < L){
-                packedKeysMT = new long[L * 3 / 2];
-            }
-            final int[] entries = CountingSort.entries3, entries3a = CountingSort.entries3a;
-            final long[] packed = CountingSort.packedKeysMT;
-
-            int j = 0;
-            for(int i = 0; i < threads; i++){
-                if(countses[i].size == 0) continue;
-                final IntIntMap.Entries countEntries = countses[i].entries();
-                final IntIntMap.Entry entry = countEntries.next();
-                entries[j] = entry.key;
-                entries[j + 1] = entry.value;
-                entries[j + 2] = i;
-                j += 3;
-                while(countEntries.hasNext){
-                    countEntries.next();
-                    entries[j] = entry.key;
-                    entries[j + 1] = entry.value;
-                    entries[j + 2] = i;
-                    j += 3;
-                }
-            }
-
-            //argsort the L unique entries by key: pack (key, original index) into one long
-            for(int i = 0; i < L; i++){
-                packed[i] = (((long)entries[i * 3]) << 32) | (i & 0xFFFFFFFFL);
-            }
-            Arrays.sort(packed, 0, L);
-
-            for(int i = 0; i < L; i++){
-                int from = (int)packed[i] * 3, to = i * 3;
-                entries3a[to] = entries[from];
-                entries3a[to + 1] = entries[from + 1];
-                entries3a[to + 2] = entries[from + 2];
-            }
-
-            for(int i = 0, pos = 0; i < L * 3; i += 3){
-                pos = (locs[entries3a[i + 2]][entries3a[i + 1]] += pos);
-            }
-
-            for(int thread = 0; thread < threads; thread++){
-                futures[thread] = commonPool.pool.submit(task2s[thread]);
-            }
-            for(int i = 0; i < threads; i++){
-                try{
-                    futures[i].get();
-                }catch(ExecutionException | InterruptedException e){
-                    commonPool.pool.execute(task2s[i]);
-                }
-            }
-            return swap;
         }
 
         static int[] countingSortMap(final int[] arr, final int[] swap, final int end){
@@ -826,50 +616,7 @@ public class SpriteBatch extends Batch{
             }
             return swap;
         }
-    }
 
-    static class PopulateTask extends RecursiveAction{
-        int from, to;
-        static int[] tasks;
-        static DrawRequest[] src;
-        static DrawRequest[] dest;
-        static int[] locs;
-
-        //private static final int threshold = 256;
-        PopulateTask(int from, int to){
-            this.from = from;
-            this.to = to;
-        }
-
-        public PopulateTask(){
-        }
-
-        @Override
-        protected void compute(){
-            final int[] locs = PopulateTask.locs;
-            if(to - from > 1 && locs[to] - locs[from] > 2048){
-                final int half = (locs[to] + locs[from]) >> 1;
-                int mid = Arrays.binarySearch(locs, from, to, half);
-                if(mid < 0) mid = -mid - 1;
-                if(mid != from && mid != to){
-                    invokeAll(new PopulateTask(from, mid), new PopulateTask(mid, to));
-                    return;
-                }
-            }
-            final DrawRequest[] src = PopulateTask.src, dest = PopulateTask.dest;
-            final int[] tasks = PopulateTask.tasks;
-            for(int i = from; i < to; i++){
-                final int point = i * 3, pos = tasks[point + 1], length = tasks[point + 2];
-                if(length < 10){
-                    final int end = pos + length;
-                    for(int sj = pos, dj = locs[i]; sj < end; sj++, dj++){
-                        dest[dj] = src[sj];
-                    }
-                }else{
-                    System.arraycopy(src, pos, dest, locs[i], Math.min(length, dest.length - locs[i]));
-                }
-            }
-        }
     }
 
     //endregion
