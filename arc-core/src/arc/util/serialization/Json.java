@@ -320,7 +320,7 @@ public class Json{
 
     private Object[] getDefaultValues(Class type){
         if(!usePrototypes) return null;
-        if(type.isAnonymousClass()) type = type.getSuperclass();
+        // TeaVM: no isAnonymousClass() in the classlib (see writeValue).
         if(classToDefaultValues.containsKey(type)) return classToDefaultValues.get(type);
         Object object;
         try{
@@ -477,7 +477,10 @@ public class Json{
      * @param elementType May be null if the type is unknown.
      */
     public void writeValue(Object value, Class knownType, Class elementType){
-        if(knownType != null && knownType.isAnonymousClass()){
+        // TeaVM: Class.isAnonymousClass() is not in the classlib; TeaVM's
+        // generated classes don't carry anonymous-class metadata, so this
+        // normalization is a no-op here.
+        if(false && knownType != null && knownType.isAnonymousClass()){
             knownType = knownType.getSuperclass();
         }
 
@@ -492,7 +495,8 @@ public class Json{
                 return;
             }
 
-            Class actualType = value.getClass().isAnonymousClass() ? value.getClass().getSuperclass() : value.getClass();
+            // TeaVM: isAnonymousClass() not in classlib (see above).
+            Class actualType = value.getClass();
 
             if(actualType.isPrimitive() || actualType == String.class || Reflect.isWrapper(actualType)){
                 writeObjectStart(actualType, null);
