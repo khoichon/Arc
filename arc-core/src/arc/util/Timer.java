@@ -318,6 +318,10 @@ public class Timer{
                             try{
                                 waitMillis = instances.get(i).update(timeMillis, waitMillis);
                             }catch(Throwable ex){
+                                // TeaVM: a throw out of this loop kills the timer
+                                // coroutine SILENTLY, which otherwise hides e.g. a
+                                // world-load failure behind a stuck loading screen.
+                                Log.err("Timer task failed: " + instances.get(i).getClass().getName(), ex);
                                 throw new ArcRuntimeException("Task failed: " + instances.get(i).getClass().getName(), ex);
                             }
                         }
