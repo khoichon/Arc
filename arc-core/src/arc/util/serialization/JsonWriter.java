@@ -78,8 +78,14 @@ public class JsonWriter extends Writer implements BaseJsonWriter{
             value = value.toString();
         }else if(value instanceof Number){
             Number number = (Number)value;
-            long longValue = number.longValue();
-            if(number.doubleValue() == longValue) value = longValue;
+            double doubleValue = number.doubleValue();
+            // Non-finite values (Infinity, NaN) are never whole numbers; skip the
+            // long conversion entirely, since TeaVM's double->long goes through
+            // BigInt and throws a RangeError for them (unlike the JVM, which clamps).
+            if(!Double.isInfinite(doubleValue) && !Double.isNaN(doubleValue)){
+                long longValue = number.longValue();
+                if(doubleValue == longValue) value = longValue;
+            }
         }
         requireCommaOrName();
         writer.write(outputType.quoteValue(value));

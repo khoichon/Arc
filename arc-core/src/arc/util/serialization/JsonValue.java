@@ -242,7 +242,7 @@ public class JsonValue implements Iterable<JsonValue>{
             case stringValue:
                 return Long.parseLong(stringValue);
             case doubleValue:
-                return (long)doubleValue;
+                return toLong(doubleValue);
             case longValue:
                 return longValue;
             case booleanValue:
@@ -452,7 +452,7 @@ public class JsonValue implements Iterable<JsonValue>{
                     v = Long.parseLong(value.stringValue);
                     break;
                 case doubleValue:
-                    v = (long)value.doubleValue;
+                    v = toLong(value.doubleValue);
                     break;
                 case longValue:
                     v = value.longValue;
@@ -1013,6 +1013,18 @@ public class JsonValue implements Iterable<JsonValue>{
         this.prev = prev;
     }
 
+    /**
+     * double -> long with JVM cast semantics (NaN -> 0, +/-Infinity -> Long.MAX_VALUE/MIN_VALUE).
+     * A plain cast is not safe on TeaVM: it converts through BigInt, which throws a RangeError
+     * for non-finite values.
+     */
+    static long toLong(double value){
+        if(Double.isNaN(value)) return 0L;
+        if(value >= 9.223372036854775807E18) return Long.MAX_VALUE;
+        if(value <= -9.223372036854775808E18) return Long.MIN_VALUE;
+        return (long)value;
+    }
+
     /** @param value May be null. */
     public void set(String value){
         stringValue = value;
@@ -1022,7 +1034,7 @@ public class JsonValue implements Iterable<JsonValue>{
     /** @param stringValue May be null if the string representation is the string value of the double (eg, no leading zeros). */
     public void set(double value, String stringValue){
         doubleValue = value;
-        longValue = (long)value;
+        longValue = toLong(value);
         this.stringValue = stringValue;
         type = ValueType.doubleValue;
     }
